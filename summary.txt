@@ -1,0 +1,16 @@
+2 left pooled, macro, P, R 0.83611 0.83317 0.83643 0.83579
+2 right pooled, macro, P, R 0.83618 0.83352 0.83577 0.83659
+2 union pooled, macro, P, R 0.85637 0.85554 0.7556 0.98817
+2 sdf pooled, macro, P, R 0.90971 0.90827 0.85426 0.97287
+2 strict pooled, macro, P, R 0.87781 0.87367 0.98295 0.79299
+2 bridge pooled, macro, P, R 0.93662 0.93618 0.90442 0.9712
+wins vs sdf 24 of 24 min diff 0.014205926728009466
+wins vs strict 24 of 24 min diff 0.02660837090940882
+4 left pooled, macro, P, R 0.69229 0.6884 0.69294 0.69164
+4 right pooled, macro, P, R 0.6923 0.68891 0.69196 0.69264
+4 union pooled, macro, P, R 0.72669 0.72568 0.60158 0.9175
+4 sdf pooled, macro, P, R 0.84532 0.8348 0.85534 0.83554
+4 strict pooled, macro, P, R 0.76009 0.74739 0.97264 0.62378
+4 bridge pooled, macro, P, R 0.92612 0.92518 0.893 0.96178
+wins vs sdf 24 of 24 min diff 0.019209291702973808
+wins vs strict 24 of 24 min diff 0.0424056970240293
