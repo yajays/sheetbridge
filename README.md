@@ -1,50 +1,88 @@
-# SheetBridge
+# SheetBridge 2
 
-Generate a candidate surface label plane between two annotated slices in a papyrus stack. The output is a separate TIFF for review. It can help an annotator follow slanted sheets across a gap without tracing each intermediate plane from scratch.
+Fill a gap between two annotated papyrus surfaces. Get a stack of proposed labels and a second stack showing where the candidate paths disagree. Neither file changes the original annotations. This runs on a CPU with no model training or CT input.
 
-On 24 public Vesuvius Challenge label stacks, when the two inputs were eight slices apart, this method missed 18,977 labeled foreground pixels versus 81,663 for signed distance interpolation. Extra foreground pixels fell from 70,170 to 57,220. No training, CT input or GPU is needed.
+**New in this revision.** [SheetBridge 1](https://github.com/yajays/sheetbridge/tree/953b8021962a442c85046847dc321cb20a79c211) could propose only the middle slice. Version 2 estimates every interior slice directly from the two observed planes. It keeps multiple possible paths and uses their votes to prioritize manual review. No predicted slice becomes an input to the next.
 
-## Try it
+On **24 additional Vesuvius Challenge label stacks**, full interval foreground Dice rose from **0.92097 to 0.93478** compared with applying v1 recursively. Total pixel errors fell **21.2%**. Precision increased and recall decreased. Review missed thin structures carefully, especially where two layers run close together.
 
-Use Python 3.12 with NumPy, SciPy and Pillow (tested with 2.3.5, 1.17.0 and 13.0.0 respectively). Install curl for the optional download. Work in the repository root. Before downloading, read the [data terms](https://dl.ash2txt.org/LICENSE.txt) and confirm that your use is permitted. Use trusted inputs only.
+![Pooled Dice by stack for each of the 24 additional files](validation.svg)
+
+## Try an eight slice interval
+
+Use Python 3.12, NumPy, SciPy and Pillow. We tested NumPy 2.3.5, SciPy 1.17.0 and Pillow 13.0.0. Run these commands from the repository root. Before downloading, read the [Vesuvius data terms](https://dl.ash2txt.org/LICENSE.txt) and verify your use is allowed. The optional downloader uses curl. Supply only trusted TIFF files.
 
 ```sh
 python3 test.py
+python3 test_ribbon.py
 python3 fetch.py --fetch
-python3 bridge.py inputs/sample_00102.tif 120 4 suggestion.tif
-python3 compare.py inputs/sample_00102.tif 120 4 local.png
-python3 eval_planes.py inputs held.csv rerun.csv
+python3 ribbon.py inputs/sample_00102.tif 116 124 review_00102
+python3 review_grid.py inputs/sample_00102.tif 120 8 local.png
 ```
 
-The example reads zero based pages 116 and 124. The reference page at 120 is used only in the comparison and evaluation steps. The input is a grayscale TIFF stack with byte codes 0 for background, 1 for surface and 2 for unknown. The output uses the same codes on one plane. Specify a fresh output path. For integration, call `proposal, support = bridge(a, b)` on two equally sized 2D arrays in the same coordinate system. Support is local matching strength, not calibrated confidence.
+The first and last page indices are inclusive and zero based. Page 0 of each output corresponds to source page 117, and page 6 to source page 123. Use a fresh output directory.
 
-To inspect the actual masks side by side locally, compare.py shows an earlier slice copy, signed distance interpolation and SheetBridge against the hidden midpoint. White indicates correctly proposed foreground, orange marks extra pixels, cyan marks missed pixels, and gray marks ignored areas. Try sample_00484.tif at 96 with half gap 4 and sample_00910.tif at 200 with half gap 2 as well. Keep generated images local under the data terms.
+* **proposals.tif** contains one uint8 plane per missing slice. Label 0 means background, 1 surface and 2 unknown.
+* **review.tif** contains float32 disagreement values. Start with values of 0.8 or higher and inspect unknown areas separately. A NaN denotes an unknown label. Agreement cannot establish correctness. Check against the CT before accepting edits.
+* **local.png** is a retrospective comparison for a stack with reference labels. Each row compares signed distance, recursive v1, v2 and the review flags. Orange marks extra foreground, cyan marks misses and yellow marks review locations. Keep generated images local under the data terms. For other cases try sample_00143.tif at page 96, sample_00265.tif at page 120 and sample_00903.tif at page 200 after downloading the additional set.
 
-## How it works
+For Python integration call `labels, disagreement = ribbon.interpolate(a, b, gap)` with equally shaped 2D label arrays in the same coordinates. The output shape is `(gap - 1, height, width)`. Use small gaps. The real data tests cover 4 and 8 only.
 
-Two displaced copies of a thin sheet may have little overlap at the same coordinates. Averaging distance fields can remove the sheet entirely. Instead, for every midpoint pixel, shift the two endpoints by equal and opposite offsets, searching up to four pixels per axis in each direction. Score each alignment in a 17 by 17 window by twice the foreground overlap divided by the two foreground counts plus four. Ignore pairs containing an unknown label. Penalize longer shifts by dividing by 1 + 0.012 times squared displacement.
+## Results on the additional 24 stacks
 
-Keep the best valid match with at least two overlapping foreground pixels in the window. Take the union at the aligned center. Where no match is supported, output unknown unless both unshifted centers show background. Inspect candidate masks against the source volume before accepting any change.
+All interior planes are scored. The comparison uses the same two annotations in each method. The signed distance baseline interpolates Euclidean distance fields linearly with zero counted as foreground. Recursive v1 uses midpoint proposals to bisect each remaining gap. The original midpoint tool is unchanged.
 
-## Real data comparison
+| Input gap | Predictions | Signed distance Dice | Recursive v1 Dice | v2 Dice | Files improved over v1 | v1 / v2 median seconds per gap |
+|---|---:|---:|---:|---:|---:|---:|
+| 4 | 288 | 0.90786 | 0.93481 | **0.94524** | 24 of 24 | 0.315 / 0.225 |
+| 8 | 672 | 0.85199 | 0.91514 | **0.93029** | 24 of 24 | 0.747 / 0.351 |
 
-Pooled foreground Dice on the same four withheld planes per stack, with all 24 stacks included at both spacings. Gap is the distance in slice indices between the two input planes.
+| Both gaps pooled | Precision | Recall | Extra pixels | Missed pixels | Total errors |
+|---|---:|---:|---:|---:|---:|
+| Recursive v1 | 0.87146 | **0.97644** | 761,806 | **124,597** | 886,403 |
+| v2 | **0.92375** | 0.94608 | **413,052** | 285,214 | **698,266** |
 
-| Input gap | Earlier | Later | Union | Signed distance > 0 | Signed distance ≥ 0 | SheetBridge |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 4 | .83611 | .83618 | .85637 | .87781 | .90971 | **.93662** |
-| 8 | .69229 | .69230 | .72669 | .76009 | .84532 | **.92612** |
+The v2 review threshold flagged **3.44% of known reference pixels** and covered **70.26% of v2 errors**. The denominator includes all known background. This measures concentration of errors, not human correction time. The threshold uses only predictions. Reference labels are used for scoring.
 
-The signed distance baselines average the two Euclidean fields (inside distance minus outside distance), with two conventions for ties. Both use the binary surface masks. Unknown endpoint pixels are outside these masks. SheetBridge also uses the endpoints' validity flags. All methods exclude unknown reference pixels. An abstention on true foreground counts as a miss. Dice equals twice the intersection divided by the sum of the two foreground counts.
+For a rough connectivity check, the additional set had 8 excess joins and 5 excess splits for v1 versus 5 and 1 for v2. At gap 4 alone, v2 had one additional split. Counts are small. These are component overlap events, not verified winding changes. We make no claim about physical sheet identity, ink detection or improved reading accuracy.
 
-Across the four planes pooled within each stack, SheetBridge improved Dice over both distance baselines on all 24 stacks at both gaps. At gap 4 the improvement over the inclusive baseline came from precision (.85426 to .90442) with slightly lower recall (.97287 to .97120). At gap 8 both improved. The strict baseline has higher precision at both gaps. Median time per proposal was 0.110 seconds in a three process CPU run, excluding file reads. See [per stack scores](cases.csv), [all counts](result.csv) and [summary](summary.txt).
+### Direct comparison with the original entry
 
-[Inputs](held.csv) were selected from the [public surface collection](https://huggingface.co/buckets/scrollprize/datasets/tree/surfaces/kaggle/labels). After inspecting three early examples, the benchmark was restricted to TIFF files after sample_00094.tif no larger than 6,000,000 bytes for download efficiency. From 331 eligible files in listing order, the sample takes the midpoint index of each of 24 equal bins, rounded down. The four center indices are 1/8, 3/8, 5/8 and 7/8 of each stack's depth, allowing for both 256 and 320 slice stacks. This selects compressed examples and may bias the result. The files may share scrolls. No inference of independent scroll counts is intended.
+We reproduced the original midpoint counts in all 192 cases using the same 24 files and target locations. We used this first collection for development. The extra 24 files above were reserved for evaluation.
 
-These are interpolated label suggestions. The test measures recovery of withheld annotations, not ink detection, raw CT segmentation, proof of winding continuity or time saved by people. Nearby parallel layers can be confused. Strong curvature or shifts beyond the search radius can leave gaps or join sheets. Avoid recursive propagation without review.
+| Midpoint only, original files | v1 Dice | v2 Dice | v1 recall | v2 recall |
+|---|---:|---:|---:|---:|
+| Gap 4 | 0.93662 | **0.94404** | 0.97120 | 0.96011 |
+| Gap 8 | 0.92612 | **0.93415** | 0.96178 | 0.94948 |
 
-## Attribution and disclosure
+## Method
 
-Source: [Vesuvius Challenge surface labels](https://scrollprize.org/data_datasets). Where applicable, data used in this work were obtained from the EduceLab-Scrolls dataset, Parsons, S., Parker, C. S., Chapman, C., Hayashida, M., & Seales, W. B. (2023), [EduceLab-Scrolls: Verifiable Recovery of Text from Herculaneum Papyri using X-ray CT](https://doi.org/10.48550/arXiv.2304.02084). No source data, derived masks or hidden text are distributed here. The MIT license covers the software and accompanying documentation only.
+For each pixel p on the midpoint grid consider a path from p − d to p + d. The default search uses all 81 integer vectors with each component from −4 to 4. Ignore pairs where either endpoint is unknown. In a 25 × 25 window let C count foreground pairs and S count foreground votes from the two aligned masks. Require at least two foreground pairs and assign the path weight
 
-This independent project was developed, documented and tested with OpenAI Codex. The measurements come from actual runs. No human annotation work or adoption is claimed.
+```text
+weight = (2 C / (S + 4) / (1 + 0.02 ||d||²))⁹
+```
+
+At fraction t of the interval, send that weight to p + (2t − 1)d using bilinear weights. Send the same mass times the interpolated endpoint foreground votes to a second accumulator. Divide the second accumulator by the first to get a vote fraction q. Mark a surface at q ≥ 0.475. Report disagreement as 4q(1 − q). It has no probability calibration. Without support return unknown unless both unshifted endpoints are background. Identical planes are copied exactly.
+
+Motion beyond the search radius, nearby sheets, missing labels, strong curvature or features visible only between endpoints can break the path assumptions. The review channel can miss systematic errors. The current implementation uses memory proportional to the number of proposed planes.
+
+## Reproduce the experiment
+
+```sh
+python3 fetch.py --fetch --extra
+python3 benchmark.py inputs rerun.csv held.csv extra.csv --workers 6
+python3 summarize.py rerun.csv > rerun_summary.csv
+```
+
+* [Original manifest](held.csv) and [additional manifest](extra.csv) refer to the [public surface labels](https://huggingface.co/buckets/scrollprize/datasets/tree/surfaces/kaggle/labels). Together they use 410.5 MB. For the additional set we excluded the original files and names through sample_00094.tif. We sorted the remaining files by path within each size group, above 6,000,000 bytes (468 files) and at or below that size (307 files). For each group we chose 12 positions using zero based index floor((i + 0.5) × N / 12) for i from 0 to 11. Twelve additional files exceed the original size limit. Different files can share a source scroll.
+* For each stack, centers are at 1/8, 3/8, 5/8 and 7/8 of depth. Each gap has its own two observed endpoints. All interior labels are hidden from inference. Each set has 960 predictions covering 672 distinct reference planes because the two spacings overlap. No claim of independent observations is made.
+* [Detailed counts](full.csv) and [summaries](report.csv) cover both collections. The field `held` identifies the original development files, `extra` the new evaluation files. Micro Dice is 2TP/(2TP + FP + FN). Unknown references are ignored. Abstention on a true surface counts as a miss. Per file wins pool all relevant planes within each file.
+* For each interval we label connected foreground components in the known interior volume using six neighbors. Two components correspond if they overlap by at least ten voxels. Each additional reference component assigned to one prediction counts as an excess join. Reversing the roles yields splits. These counts and elapsed seconds appear once per interval on offset 1. Timings exclude file reads and use six concurrent workers. Rerun times will vary.
+* [Original measurements](result.csv), [v1 per file scores](cases.csv), [v1 documentation](https://github.com/yajays/sheetbridge/blob/953b8021962a442c85046847dc321cb20a79c211/README.md) and the original CLI remain available.
+
+## Attribution
+
+Data used in this work were obtained from the EduceLab-Scrolls dataset where applicable. Parsons, S., Parker, C. S., Chapman, C., Hayashida, M., & Seales, W. B. (2023), [EduceLab-Scrolls: Verifiable Recovery of Text from Herculaneum Papyri using X-ray CT](https://doi.org/10.48550/arXiv.2304.02084). See the [Vesuvius Challenge datasets](https://scrollprize.org/data_datasets).
+
+The MIT license covers our software and documentation. Source images, masks and hidden text are excluded. OpenAI Codex implemented the software, ran the experiments and prepared the documentation. No human annotation or adoption is claimed.

@@ -1,18 +1,47 @@
-"""Retrieve only the fixed public benchmark after reviewing the data license."""
+"""Fetch the named public label files after checking the Vesuvius data terms."""
+import argparse
+import csv
+import hashlib
 from pathlib import Path
-import csv,re,subprocess,sys
-if __name__=='__main__':
-    if sys.argv[1:]!=['--fetch']:sys.exit('Read https://dl.ash2txt.org/LICENSE.txt before using --fetch')
-    root=Path('inputs')
+import re
+import subprocess
+
+
+def fetch(manifest):
+    root = Path('inputs')
     root.mkdir(exist_ok=True)
-    for row in csv.DictReader(open('held.csv')):
-        name=row['file']
-        if not re.fullmatch(r'sample_[0-9]+\.tif',name) or row['path']!='surfaces/kaggle/labels/'+name:
+    with Path(manifest).open(newline='') as f:
+        rows = list(csv.DictReader(f))
+    for row in rows:
+        name = row['file']
+        if not re.fullmatch(r'sample_[0-9]+\.tif', name) or row['path'] != 'surfaces/kaggle/labels/'+name:
             raise ValueError('unexpected sample')
-        target=root/name
+        size = int(row['bytes'])
+        if not 0 < size <= 40000000:
+            raise ValueError('unexpected file size')
+        target = root / name
         if not target.exists():
-            url='https://huggingface.co/buckets/scrollprize/datasets/resolve/'+row['path']
-            buf=subprocess.check_output(['curl','-fsSL','--max-time','90','--max-filesize','6000000','--proto','=https',url])
-            if len(buf)!=int(row['bytes']):raise ValueError(name)
-            with target.open('xb') as f:f.write(buf)
-        if target.stat().st_size!=int(row['bytes']):raise ValueError(name)
+            url = 'https://huggingface.co/buckets/scrollprize/datasets/resolve/' + row['path']
+            buf = subprocess.check_output(['curl', '-fsSL', '--retry', '2', '--max-time',
+                                           '120', '--max-filesize', str(size), '--proto', '=https', url])
+            if len(buf) != size:
+                raise ValueError(name)
+            with target.open('xb') as f:
+                f.write(buf)
+        if target.stat().st_size != size:
+            raise ValueError(name)
+        if 'sha256' in row and hashlib.sha256(target.read_bytes()).hexdigest() != row['sha256']:
+            raise ValueError('checksum mismatch: ' + name)
+    print(f'Checked {len(rows)} stacks from {manifest}.')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--fetch', action='store_true', help='retrieve the original 24 files')
+    parser.add_argument('--extra', action='store_true', help='also retrieve the new validation set')
+    args = parser.parse_args()
+    if not args.fetch:
+        parser.error('read https://dl.ash2txt.org/LICENSE.txt before using --fetch')
+    fetch('held.csv')
+    if args.extra:
+        fetch('extra.csv')
